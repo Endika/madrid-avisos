@@ -23,7 +23,7 @@ Decision = CommentOn | OpenNew
 
 
 def street_name(address: str) -> str:
-    return address.split(",", 1)[0].strip().casefold()
+    return address.split(",")[0].strip().casefold()
 
 
 def find(avisos: Sequence[Aviso], token: str) -> Aviso | None:

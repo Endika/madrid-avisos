@@ -36,7 +36,7 @@ class PortalClient:
         self._http = transport
         self._email = email
         self._password = password
-        self._token = ""
+        self._auth: dict[str, str] = {}
 
     def login(self) -> None:
         form = urllib.parse.urlencode({"user_mail": self._email, "password": self._password})
@@ -56,7 +56,7 @@ class PortalClient:
         token = login_token(res)
         if not token:
             raise PortalError("login", res.status, "no token; wrong email or password?")
-        self._token = token
+        self._auth = {"Authorization": f"Bearer {token}"}
 
     def _call(
         self,
@@ -76,9 +76,8 @@ class PortalClient:
             "Accept": "application/json",
             "Accept-Language": "es",
             "X-Client-Id": CLIENT_ID,
+            **self._auth,
         }
-        if self._token:
-            headers["Authorization"] = f"Bearer {self._token}"
         body = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
@@ -170,7 +169,8 @@ class PortalClient:
         try:
             created = self.lookup(str(made["token"]))
         except PortalError:
-            created = None
+            # Both None and "" are falsy for the `or` below.
+            created = None  # pragma: no mutate
         # It exists even when it is not readable yet. Track it anyway so tomorrow pushes it.
         return created or Aviso(
             token=str(made["token"]),

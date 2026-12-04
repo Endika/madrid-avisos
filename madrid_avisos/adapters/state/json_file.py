@@ -26,7 +26,9 @@ class JsonStateFile:
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as out:
-            out.write(json.dumps(dict(state), indent=2, ensure_ascii=False) + "\n")
+            # json.dumps reads ensure_ascii=None and False the same way
+            text = json.dumps(dict(state), indent=2, ensure_ascii=False)  # pragma: no mutate
+            out.write(text + "\n")
             out.flush()
             os.fsync(out.fileno())
         tmp.replace(self._path)
