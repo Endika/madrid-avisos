@@ -23,6 +23,7 @@ class FakeMadrid:
     create_status: int = 200
     create_ok_status: int = 200
     slack_ok: bool = True
+    slack_token: str = "xoxb-1"
     network_down_on: str = ""
     html_on: str = ""
     hide_new: bool = False
@@ -73,6 +74,10 @@ class FakeMadrid:
         if url.startswith("https://slack.com/"):
             if self.network_down_on == "slack":
                 raise ConnectionResetError("slack down")
+            if headers.get("Authorization") != f"Bearer {self.slack_token}":
+                return _json({"ok": False, "error": "invalid_auth"})
+            if headers.get("Content-Type") != "application/json":
+                return _json({"ok": False, "error": "invalid_post_type"})
             self.calls.append((method, "slack", json.loads(body or b"{}")))
             return _json({"ok": self.slack_ok, "error": None if self.slack_ok else "bad"})
         if url == LOGIN:

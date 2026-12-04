@@ -15,10 +15,12 @@ def test_the_state_survives_a_round_trip_and_stays_readable(tmp_path):
     path = tmp_path / "state.json"
     store = JsonStateFile(path)
 
-    store.save({MAYOR: "t1", "Calle de Toledo, 29": "t2"})
+    store.save({MAYOR: "t1", "Calle de Fuencarral, 1º": "t2"})
 
-    assert JsonStateFile(path).load() == {MAYOR: "t1", "Calle de Toledo, 29": "t2"}
-    assert '"Calle Mayor, 26": "t1"' in path.read_text()
+    assert JsonStateFile(path).load() == {MAYOR: "t1", "Calle de Fuencarral, 1º": "t2"}
+    assert path.read_text() == (
+        '{\n  "Calle Mayor, 26": "t1",\n  "Calle de Fuencarral, 1º": "t2"\n}\n'
+    )
     assert list(tmp_path.iterdir()) == [path]
 
 
