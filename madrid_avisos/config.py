@@ -22,8 +22,7 @@ class Config:
 
 
 def _here(base: Path, value: str) -> Path:
-    path = Path(value).expanduser()
-    return path if path.is_absolute() else base / path
+    return base / Path(value).expanduser()
 
 
 def load(path: Path) -> Config:
@@ -60,7 +59,7 @@ def read_credentials(path: Path) -> tuple[str, str]:
     except OSError as exc:
         raise ConfigError(f"credentials: {exc}") from exc
     pairs = dict(line.split("=", 1) for line in lines if "=" in line)
-    email, password = pairs.get("email", "").strip(), pairs.get("password", "")
+    email, password = pairs.get("email", "").strip(), pairs.get("password")
     if not email or not password:
         raise ConfigError(f"{path}: needs `email=` and `password=` lines")
     return email, password

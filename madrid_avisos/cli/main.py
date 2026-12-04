@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None, transport: Transport | None = None) -> i
         config = load(args.config)
         email, password = read_credentials(config.credentials)
     except ConfigError as exc:
-        log.error("%s", exc)
+        log.error(str(exc))
         return 2
 
     http = transport or UrllibTransport()

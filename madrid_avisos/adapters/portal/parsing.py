@@ -27,7 +27,9 @@ def login_token(res: Response) -> str:
     """The login answers a redirect with the token in its query string, or "" on failure."""
     if res.status not in (301, 302, 303):
         return ""
-    location = res.headers.get("Location") or res.headers.get("location") or ""
+    location = res.headers.get("Location") or res.headers.get("location")
+    if not location:
+        return ""
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
     return query.get("token", [""])[0]
 
