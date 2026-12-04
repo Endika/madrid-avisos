@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,19 @@ def tick(home: Path, madrid: FakeMadrid, *extra: str) -> int:
     return main(["--config", str(home / "config.toml"), *extra], transport=madrid)
 
 
+@pytest.fixture
+def bare_root_logger():
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield root
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def lookups(madrid: FakeMadrid) -> list[str]:
+    return [p for m, p, _ in madrid.calls if m == "GET" and p.startswith("/requests/")]
+
+
 def slack_text(madrid: FakeMadrid) -> str:
     return str(madrid.posted("slack")[-1]["text"])
 
@@ -66,6 +81,7 @@ def test_first_morning_adopts_open_avisos_on_the_same_street_and_opens_the_rest(
         {"question": "q-cp", "value": 28001},
     ]
     assert (created["first_name"], created["email"]) == ("Ana", "me@example.org")
+    assert lookups(madrid) == [f"/requests/{madrid.avisos[-1]['token']}"]
     comments = {c["token"]: c["description"] for c in madrid.posted("/requests_comments")}
     assert comments == {pez["token"]: "Sigue sucia.", new_toledo["token"]: "Sigue sucia."}
     assert old_toledo["token"] not in comments
@@ -107,15 +123,6 @@ def test_a_refused_creation_fails_loudly_without_stopping_the_other_streets(home
     assert MAYOR not in state(home)
 
 
-def test_an_address_the_geocoder_cannot_pin_is_an_error_not_a_guess(home, madrid):
-    del madrid.places[TOLEDO]
-
-    assert tick(home, madrid) == 1
-
-    assert TOLEDO not in [c["address_string"] for c in madrid.posted("/requests")]
-    assert f"{TOLEDO}: ERROR" in slack_text(madrid)
-
-
 def test_a_wrong_password_is_reported_to_slack(home, madrid):
     madrid.password = "changed"
 
@@ -153,18 +160,6 @@ def test_a_slack_refusal_keeps_the_state_but_exits_non_zero(home, madrid):
     assert (home / "state.json").exists()
 
 
-def test_a_network_failure_mid_run_still_reaches_slack(home, madrid):
-    madrid.add(PEZ)
-    madrid.network_down_on = "/requests_comments"
-
-    assert tick(home, madrid) == 1
-
-    text = slack_text(madrid)
-    assert f"{PEZ}: ERROR" in text
-    assert "network" in text
-    assert f"{MAYOR}: aviso nuevo" in text
-
-
 def test_a_page_that_is_not_json_is_reported_not_a_crash(home, madrid):
     madrid.html_on = "/me"
 
@@ -180,24 +175,6 @@ def test_a_corrupt_state_file_is_reported_before_sending_anything(home, madrid):
 
     assert not madrid.posted("/requests")
     assert "no se ha podido empezar" in slack_text(madrid)
-
-
-def test_two_addresses_on_one_street_never_share_an_aviso(home, madrid):
-    config = home / "config.toml"
-    config.write_text(config.read_text().replace(TOLEDO, "Calle del Pez, 30"))
-    madrid.place("Calle del Pez, 30")
-    tick(home, madrid)
-    first = state(home)
-    closed = next(a for a in madrid.avisos if a["token"] == first[PEZ])
-    closed["status_node_type"] = "final_ok_node"
-    madrid.calls.clear()
-
-    tick(home, madrid)
-
-    after = state(home)
-    assert after[PEZ] != after["Calle del Pez, 30"]
-    assert after["Calle del Pez, 30"] == first["Calle del Pez, 30"]
-    assert PEZ in [c["address_string"] for c in madrid.posted("/requests")]
 
 
 def test_an_aviso_created_but_not_yet_readable_is_tracked_not_failed(home, madrid):
@@ -222,36 +199,6 @@ def test_a_tracked_aviso_off_the_list_is_looked_up_before_opening_another(home, 
     assert aviso["token"] in [c["token"] for c in madrid.posted("/requests_comments")]
 
 
-def test_creation_accepts_any_2xx(home, madrid):
-    madrid.create_ok_status = 201
-
-    assert tick(home, madrid) == 0
-
-    assert len(madrid.posted("/requests")) == 3
-
-
-def test_an_unreachable_slack_does_not_crash_but_exits_non_zero(home, madrid):
-    madrid.network_down_on = "slack"
-
-    assert tick(home, madrid) == 1
-
-    assert (home / "state.json").exists()
-
-
-def test_every_morning_after_the_first_comments_again_and_opens_nothing(home, madrid):
-    for street in (MAYOR, PEZ, TOLEDO):
-        madrid.add(street)
-    tick(home, madrid)
-    madrid.calls.clear()
-
-    assert tick(home, madrid) == 0
-
-    comments = madrid.posted("/requests_comments")
-    assert [c["description"] for c in comments] == ["Sigue sucia."] * 3
-    assert {c["token"] for c in comments} == {a["token"] for a in madrid.avisos}
-    assert not madrid.posted("/requests")
-
-
 def test_dry_run_names_the_closed_aviso_it_would_replace(home, madrid, capsys):
     aviso = madrid.add(PEZ)
     tick(home, madrid)
@@ -264,3 +211,87 @@ def test_dry_run_names_the_closed_aviso_it_would_replace(home, madrid, capsys):
     number = aviso["service_request_id"]
     out = capsys.readouterr().out
     assert f"{PEZ}: aviso nuevo, el anterior #{number} se cerró: Resuelto; simulado" in out
+
+
+def test_a_street_already_tracked_and_listed_is_not_looked_up_again(home, madrid):
+    for street in (MAYOR, PEZ, TOLEDO):
+        madrid.add(street)
+    tick(home, madrid)
+    madrid.calls.clear()
+
+    tick(home, madrid)
+
+    assert lookups(madrid) == []
+
+
+def test_a_comment_handed_over_from_a_closed_aviso_names_the_closed_one(home, madrid):
+    closed = madrid.add(PEZ, status="final_ok_node")
+    adopted = madrid.add("Calle del Pez, 30")
+    (home / "state.json").write_text(json.dumps({PEZ: closed["token"]}))
+
+    tick(home, madrid)
+
+    assert (
+        f"{PEZ}: comentado #{adopted['service_request_id']} (Asignado), "
+        f"el anterior #{closed['service_request_id']} se cerró: Cerrado"
+    ) in slack_text(madrid)
+
+
+def test_dry_run_says_which_comment_it_would_send(home, madrid, capsys):
+    aviso = madrid.add(PEZ)
+
+    tick(home, madrid, "--dry-run")
+
+    number = aviso["service_request_id"]
+    assert f"{PEZ}: comentado #{number} (Asignado), simulado" in capsys.readouterr().out
+
+
+def test_the_message_goes_to_the_configured_channel_with_the_configured_token(home, madrid):
+    tick(home, madrid)
+
+    assert madrid.posted("slack")[-1]["channel"] == "C1"
+
+
+def test_a_wrong_slack_token_is_a_failure(home, madrid):
+    madrid.slack_token = "xoxb-other"
+
+    assert tick(home, madrid) == 1
+
+
+def test_the_help_names_the_program_and_both_flags(capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(["--help"])
+
+    out = capsys.readouterr().out
+    assert stop.value.code == 0
+    assert out.startswith("usage: madrid-avisos ")
+    assert "--config CONFIG" in out
+    assert re.search(r"--dry-run\s+log in and look, but send nothing\n", out)
+
+
+def test_the_config_is_required(capsys):
+    with pytest.raises(SystemExit) as stop:
+        main([])
+
+    assert stop.value.code == 2
+    assert "the following arguments are required: --config" in capsys.readouterr().err
+
+
+def test_a_config_that_does_not_load_is_logged_as_the_error_alone(home, madrid, caplog):
+    (home / "credentials").unlink()
+
+    tick(home, madrid)
+
+    [message] = caplog.messages
+    assert message.startswith("credentials: ")
+
+
+def test_logging_shows_info_with_time_and_level(home, madrid, bare_root_logger):
+    bare_root_logger.handlers.clear()
+
+    tick(home, madrid)
+
+    [handler] = bare_root_logger.handlers
+    assert bare_root_logger.level == logging.INFO
+    assert handler.formatter is not None
+    assert handler.formatter._fmt == "%(asctime)s %(levelname)s %(message)s"

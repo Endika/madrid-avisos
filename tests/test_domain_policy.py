@@ -79,6 +79,7 @@ def test_an_aviso_another_street_tracks_is_never_adopted():
 def test_street_name_ignores_the_number_case_and_spacing():
     assert policy.street_name("  Calle del Pez , 24") == policy.street_name("CALLE DEL PEZ, 2")
     assert policy.street_name(MAYOR) != policy.street_name(PEZ)
+    assert policy.street_name("Calle del Pez, 24, Madrid") == "calle del pez"
 
 
 def test_find_picks_the_aviso_by_token_or_nothing():
