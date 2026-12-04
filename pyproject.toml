@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "mutmut==3.10.0"]
+dev = ["pytest-cov>=7", "pytest>=8", "ruff>=0.6", "mypy>=1.11", "mutmut==3.10.0"]
 
 [project.scripts]
 madrid-avisos = "madrid_avisos.cli.main:main"
@@ -58,3 +58,9 @@ disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["madrid_avisos"]
+
+[tool.coverage.report]
+fail_under = 97
